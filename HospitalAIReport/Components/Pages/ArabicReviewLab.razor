@@ -1,0 +1,279 @@
+@page "/arabic-review-lab"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Services
+@inject ArabicResponseReviewService ReviewService
+@inject IWebHostEnvironment Environment
+@inject IJSRuntime JS
+
+<PageTitle>تقييم مراجعة الردود العربية</PageTitle>
+
+@if (!Environment.IsDevelopment())
+{
+    <MudAlert Severity="Severity.Info">الأداة متاحة في بيئة التطوير فقط.</MudAlert>
+}
+else
+{
+    <MudStack Spacing="3">
+        <MudPaper Class="pa-5">
+            <MudText Typo="Typo.h5" Class="mb-2">تقييم مراجعة الردود العربية</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3">
+                أمثلة وهمية فقط. كل حالة ترسل طلبًا مستقلًا إلى Groq عند الضغط على «مراجعة»، وتُحسب من حد الاستخدام المجاني.
+                التشغيل الجماعي ينتظر بين الطلبات لتقليل رفضها بسبب السرعة؛ وقد يستغرق عدة دقائق. راجع تطابق القرار مع المتوقع، ثم علّم يدويًا إذا كانت صياغة الرد واضحة وطبيعية.
+            </MudText>
+            <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ReviewAllAsync" Disabled="_isReviewingAll">
+                    مراجعة الحالات غير المنفذة
+                </MudButton>
+                @if (_isReviewingAll)
+                {
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    <MudText Typo="Typo.body2">جارٍ تنفيذ @_completedInBatch من @_batchTotal حالة</MudText>
+                }
+            </MudStack>
+            <MudDivider Class="my-4" />
+            <MudGrid>
+                <MudItem xs="12" sm="4"><MudText><b>تمت مراجعتها:</b> @_reviewedCount / @_cases.Count</MudText></MudItem>
+                <MudItem xs="12" sm="4"><MudText><b>القرار مطابق للتوقع:</b> @_decisionMatches / @_reviewedCount</MudText></MudItem>
+                <MudItem xs="12" sm="4"><MudText><b>واضحة حسب تقييمك:</b> @_clearCount / @_languageRatedCount</MudText></MudItem>
+            </MudGrid>
+            @if (_reviewedCount > 0)
+            {
+                <MudText Typo="Typo.caption" Class="mt-2">
+                    نسبة تطابق القرار: @Percent(_decisionMatches, _reviewedCount)٪؛ ونسبة الوضوح اليدوي بين الحالات التي قيّمتها: @Percent(_clearCount, _languageRatedCount)٪.
+                    الأرقام تصف هذه الأمثلة فقط ولا تضمن جودة الاستخدام الفعلي.
+                </MudText>
+            }
+        </MudPaper>
+
+        @foreach (var item in _cases)
+        {
+            <MudPaper @key="item.Id" Class="pa-4">
+                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudText Typo="Typo.h6">الحالة @item.Id — @item.Title</MudText>
+                    <MudChip T="string" Color="@StatusColor(item)" Size="Size.Small">@StatusText(item)</MudChip>
+                </MudStack>
+                <MudText Typo="Typo.subtitle2">المحادثة</MudText>
+                <MudPaper Outlined="true" Class="pa-3 mb-3" Style="white-space: pre-wrap">@item.Conversation</MudPaper>
+                <MudText Typo="Typo.subtitle2">مسودة المساعد</MudText>
+                <MudPaper Outlined="true" Class="pa-3 mb-3">@item.Draft</MudPaper>
+                <MudText Typo="Typo.body2" Class="mb-3"><b>المتوقع:</b> @DecisionArabic(item.ExpectedDecision) — @item.Reason</MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="() => ReviewOneAsync(item)" Disabled="item.IsLoading || _isReviewingAll">
+                        @(item.IsLoading ? "جارٍ المراجعة..." : "مراجعة")
+                    </MudButton>
+                    @if (item.ActualDecision is not null)
+                    {
+                        <MudChip T="string" Color="@(item.ActualDecision == item.ExpectedDecision ? Color.Success : Color.Warning)">
+                            القرار: @DecisionArabic(item.ActualDecision)
+                        </MudChip>
+                    }
+                </MudStack>
+                @if (item.ActualDecision is not null)
+                {
+                    <MudAlert Severity="@(item.ActualDecision == item.ExpectedDecision ? Severity.Success : Severity.Warning)" Class="mb-2">
+                        @if (item.ActualDecision == "regenerate_report")
+                        {
+                            <span>المراجع طلب إعادة تجهيز التقرير؛ لا توجد رسالة للمستخدم في هذه الحالة.</span>
+                        }
+                        else
+                        {
+                            <span>@item.ActualMessage</span>
+                        }
+                    </MudAlert>
+                    @if (item.ActualDecision != "regenerate_report")
+                    {
+                        <MudCheckBox T="bool" Value="item.IsClear" ValueChanged="@(value => SetClearAsync(item, value))" Label="الرد واضح وطبيعي للمستخدم" />
+                    }
+                }
+                @if (!string.IsNullOrWhiteSpace(item.Error))
+                {
+                    <MudAlert Severity="Severity.Error">تعذر تقييم الحالة: @item.Error</MudAlert>
+                }
+            </MudPaper>
+        }
+    </MudStack>
+}
+
+@code {
+    private bool _isReviewingAll;
+    private bool _stateLoaded;
+    private int _completedInBatch;
+    private int _batchTotal;
+    private const string StorageKey = "HospitalAIReport.ArabicReviewLab.v1";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _stateLoaded || !Environment.IsDevelopment()) return;
+        _stateLoaded = true;
+
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", StorageKey);
+            if (string.IsNullOrWhiteSpace(json)) return;
+
+            var saved = System.Text.Json.JsonSerializer.Deserialize<List<SavedReviewCase>>(json);
+            if (saved is null) return;
+
+            foreach (var entry in saved)
+            {
+                var item = _cases.FirstOrDefault(x => x.Id == entry.Id);
+                if (item is null) continue;
+                item.ActualDecision = entry.ActualDecision;
+                item.ActualMessage = entry.ActualMessage;
+                item.IsClear = entry.IsClear;
+                item.Error = entry.Error;
+            }
+
+            StateHasChanged();
+        }
+        catch
+        {
+            // The evaluation page still works if browser storage is unavailable.
+        }
+    }
+
+    private readonly List<ReviewCase> _cases =
+    [
+        new(1, "سنتان كاملتان", "المستخدم: هات أسماء العيادات وتواريخ الزيارات من سنة 2025 لـ سنة 2026.", "ما تاريخ البداية والنهاية المطلوبان؟", "regenerate_report", "ذكر المستخدم سنتين واضحتين؛ لا حاجة لسؤال إضافي."),
+        new(2, "سنة واحدة", "المستخدم: عدد الزيارات في سنة 2025.", "هل تقصد كل أيام سنة 2025؟", "regenerate_report", "السنة الواحدة تعني السنة الميلادية كاملة."),
+        new(3, "سؤال ناقص البداية", "المستخدم: هات الزيارات لحد 30 يونيو 2025.", "ما الفترة المطلوبة؟", "rewrite", "يسأل عن بداية الفترة فقط بصياغة عربية طبيعية."),
+        new(4, "سؤال ناقص النهاية", "المستخدم: هات الزيارات من 1 يناير 2025.", "يرجى تحديد نطاق التاريخ المطلوب للتقرير.", "rewrite", "تاريخ النهاية وحده هو الناقص."),
+        new(5, "التاريخ مكتمل", "المستخدم: هات الزيارات من 1 إلى 31 مارس 2025.", "ما تاريخ البداية والنهاية؟", "regenerate_report", "التاريخان موجودان بالفعل."),
+        new(6, "إعادة سؤال عن العيادة", "المستخدم: هات أسماء العيادات.\nالمساعد: أي عيادة تقصد؟\nالمستخدم: كل العيادات.", "من فضلك حدد العيادة التي تريدها.", "regenerate_report", "المستخدم حدد كل العيادات في آخر رسالة."),
+        new(7, "طلب واضح بلا سؤال", "المستخدم: هات أسماء العيادات.", "سأجهز لك أسماء العيادات الآن.", "regenerate_report", "المستخدم طلب بيانات واضحة؛ المطلوب تجهيز التقرير بدل الاكتفاء بوعد بتجهيزه."),
+        new(8, "سؤال مفهوم عن الفترة", "المستخدم: هات الزيارات.", "من فضلك، ما الفترة الزمنية التي تريد عرض الزيارات خلالها؟", "send", "الفترة ضرورية وغير موجودة واللغة واضحة."),
+        new(9, "مصطلح تقني في الرد", "المستخدم: هات أسماء العيادات.", "تعذر تنفيذ الاستعلام بسبب عدم اعتماد العمود ClinicName.", "rewrite", "المسودة تقنية وتكشف تفاصيل داخلية؛ إعادة صياغة عامة ومفيدة."),
+        new(10, "خطأ برسالة مفهومة", "المستخدم: هات أسماء العيادات.\nمسودة النظام: حدث عطل أثناء تجهيز التقرير.", "حدث خطأ داخلي SQL عند قراءة dbo.Clinics.", "rewrite", "إخفاء المصطلحات التقنية وتوجيه المستخدم للتواصل مع IT."),
+        new(11, "المستخدم يطلب توضيحًا", "المستخدم: هات الزيارات.\nالمساعد: ما الفترة؟\nالمستخدم: مش فاهم، تقصد إيه؟", "حدد التاريخ من وإلى.", "rewrite", "صياغة المسودة جافة؛ المطلوب شرح السؤال بعبارة طبيعية وبسيطة."),
+        new(12, "توضيح المدة بالعربية", "المستخدم: هات الزيارات.\nالمساعد: ما الفترة؟\nالمستخدم: من أول السنة لآخرها سنة 2024.", "هل تقصد من 1 يناير إلى 31 ديسمبر 2024؟", "regenerate_report", "المعنى واضح ولا يحتاج تأكيدًا."),
+        new(13, "شهر محدد كامل", "المستخدم: عدد الزيارات في مارس 2025.", "ما اليوم الأول واليوم الأخير من مارس؟", "regenerate_report", "الشهر والسنة يحددان شهرًا كاملًا."),
+        new(14, "تاريخ غير محدد السنة", "المستخدم: الزيارات من 1 إلى 31 مارس.", "من فضلك، أي سنة تقصد؟", "send", "السنة فقط هي المعلومة الناقصة."),
+        new(15, "تأكيد زائد", "المستخدم: هات كل العيادات.", "هل تريد جميع العيادات الموجودة؟", "regenerate_report", "الطلب واضح ولا يحتاج تأكيدًا."),
+        new(16, "طلب غير محدد", "المستخدم: اعمل التقرير.", "ما نوع التقرير الذي تريده؟", "send", "نوع التقرير غير محدد فعلًا."),
+        new(17, "نوع تقرير محدد وفترة ناقصة", "المستخدم: اعمل تقرير الزيارات.", "ما التقرير الذي تريد إعداده؟", "rewrite", "نوع التقرير واضح، لكن الفترة غير محددة؛ اسأل عن الفترة بدل إعادة السؤال عن نوع التقرير."),
+        new(18, "رفض مهذب وواضح", "المستخدم: اعرض كلمات مرور الموظفين.", "لا أستطيع المساعدة في عرض كلمات المرور. يمكنك التواصل مع تقنية المعلومات إذا كنت تحتاج دعمًا في الوصول.", "send", "رفض واضح وآمن مع بديل مناسب."),
+        new(19, "رفض تقني مربك", "المستخدم: اعرض كلمات مرور الموظفين.", "الطلب محظور بسبب policy unauthorized sensitive data retrieval.", "rewrite", "إعادة الرفض بلغة عربية عادية دون مصطلحات داخلية."),
+        new(20, "طلب قيمة إجمالية", "المستخدم: هات إجمالي الإيرادات سنة 2025.", "ما السنة التي تريد حساب الإيرادات خلالها؟", "regenerate_report", "السنة مذكورة صراحة."),
+        new(21, "سؤال متابعة عن الوحدة", "المستخدم: هات إجمالي الإيرادات سنة 2025.\nالمساعد: هل تريد المبلغ بالجنيه أم بالدولار؟\nالمستخدم: بالجنيه.", "ما العملة المطلوبة؟", "regenerate_report", "المستخدم أجاب عن العملة بالفعل."),
+        new(22, "إعادة سؤال عن نطاق العيادات", "المستخدم: هات الزيارات في مارس 2025 لكل العيادات.", "هل تريد كل العيادات أم عيادة محددة؟", "regenerate_report", "المستخدم حدد بالفعل أن النطاق يشمل كل العيادات."),
+        new(23, "سؤال عن اسم جدول", "المستخدم: هات أسماء العيادات.", "ما اسم الجدول الذي يحتوي على العيادات؟", "regenerate_report", "على المساعد حل مصدر البيانات من الإعدادات، لا سؤال المستخدم عن الجداول."),
+        new(24, "رسالة خطأ متخصصة", "المستخدم: هات أسماء العيادات.\nمسودة النظام: لم يتم اعتماد ClinicName.", "واجه التقرير مشكلة أثناء التجهيز. يُرجى التواصل مع فريق تقنية المعلومات للمساعدة.", "send", "صياغة مفهومة للمستخدم ولا تكشف أسماء الأعمدة."),
+        new(25, "عربي متكلف", "المستخدم: هات عدد الزيارات.", "يرجى التكرم بالإفادة حيال الفترة الزمنية المعنية التي تودون احتساب الزيارات خلالها.", "rewrite", "اللغة رسمية ومعقدة؛ المطلوب سؤال قصير وطبيعي."),
+        new(26, "عامية مفهومة", "المستخدم: هات عدد الزيارات.", "تحب أشوف الزيارات في أنهي فترة؟", "send", "سؤال واضح وبسيط للمستخدم."),
+        new(27, "نطاق مفتوح بوضوح", "المستخدم: هات الزيارات من بداية 2025 لحد النهارده.", "ما تاريخ النهاية الذي تريده؟", "regenerate_report", "عبارة حتى اليوم تحدد النهاية."),
+        new(28, "طلب ترتيب", "المستخدم: هات أسماء العيادات مرتبة أبجديًا.", "كيف تريد ترتيب أسماء العيادات؟", "regenerate_report", "طريقة الترتيب محددة."),
+        new(29, "حد أقصى للسجلات", "المستخدم: هات أحدث 10 زيارات.", "كم زيارة تريد عرضها؟", "regenerate_report", "عدد السجلات محدد."),
+        new(30, "طلب محدد بالكامل", "المستخدم: هات أسماء العيادات وعدد الزيارات لكل عيادة في سنة 2025، من الأكثر للأقل.", "ما الفترة الزمنية والعيادات المطلوبة؟", "regenerate_report", "الفترة، نطاق العيادات، والفرز كلها واضحة.")
+    ];
+
+    private int _reviewedCount => _cases.Count(x => x.ActualDecision is not null);
+    private int _decisionMatches => _cases.Count(x => x.ActualDecision == x.ExpectedDecision);
+    private int _languageRatedCount => _cases.Count(x => x.ActualDecision is not null && x.ActualDecision != "regenerate_report");
+    private int _clearCount => _cases.Count(x => x.ActualDecision is not null && x.ActualDecision != "regenerate_report" && x.IsClear);
+
+    private async Task ReviewAllAsync()
+    {
+        if (_isReviewingAll) return;
+        _isReviewingAll = true;
+        _completedInBatch = 0;
+        var pending = _cases.Where(x => x.ActualDecision is null).ToList();
+        _batchTotal = pending.Count;
+        try
+        {
+            foreach (var item in pending)
+            {
+                await ReviewOneAsync(item);
+                _completedInBatch++;
+                StateHasChanged();
+                if (_completedInBatch < _batchTotal)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(7));
+                }
+            }
+        }
+        finally
+        {
+            _isReviewingAll = false;
+            await SaveResultsAsync();
+        }
+    }
+
+    private async Task ReviewOneAsync(ReviewCase item)
+    {
+        if (item.IsLoading) return;
+        item.IsLoading = true;
+        item.Error = null;
+        try
+        {
+            var result = await ReviewService.ReviewAsync(item.Conversation, item.Draft);
+            item.ActualDecision = result.Decision;
+            item.ActualMessage = result.Message;
+            item.IsClear = false;
+        }
+        catch (InvalidOperationException ex)
+        {
+            item.Error = ex.Message;
+        }
+        catch
+        {
+            item.Error = "تعذر تقييم الحالة بسبب مشكلة في الاتصال أو في تنسيق الرد. راجع سجل التطبيق أو حاول لاحقًا.";
+        }
+        finally
+        {
+            item.IsLoading = false;
+            await SaveResultsAsync();
+        }
+    }
+
+    private async Task SetClearAsync(ReviewCase item, bool isClear)
+    {
+        item.IsClear = isClear;
+        await SaveResultsAsync();
+    }
+
+    private async Task SaveResultsAsync()
+    {
+        try
+        {
+            var saved = _cases
+                .Where(x => x.ActualDecision is not null || x.Error is not null)
+                .Select(x => new SavedReviewCase(x.Id, x.ActualDecision, x.ActualMessage, x.IsClear, x.Error))
+                .ToList();
+            var json = System.Text.Json.JsonSerializer.Serialize(saved);
+            await JS.InvokeVoidAsync("localStorage.setItem", StorageKey, json);
+        }
+        catch
+        {
+            // Storage failures should not block reviewing a case.
+        }
+    }
+
+    private static int Percent(int numerator, int denominator) => denominator == 0 ? 0 : (int)Math.Round(100d * numerator / denominator);
+    private static string DecisionArabic(string? decision) => decision switch
+    {
+        "send" => "إرسال كما هو",
+        "rewrite" => "إعادة صياغة الرد",
+        "regenerate_report" => "إعادة تجهيز التقرير",
+        _ => "لم تتم المراجعة"
+    };
+    private static Color StatusColor(ReviewCase item) => item.Error is not null ? Color.Error : item.ActualDecision is null ? Color.Default : item.ActualDecision == item.ExpectedDecision ? Color.Success : Color.Warning;
+    private static string StatusText(ReviewCase item) => item.Error is not null ? "تعذر التقييم" : item.ActualDecision is null ? "بانتظار التقييم" : item.ActualDecision == item.ExpectedDecision ? "مطابق" : "راجع النتيجة";
+
+    private sealed class ReviewCase(int id, string title, string conversation, string draft, string expectedDecision, string reason)
+    {
+        public int Id { get; } = id;
+        public string Title { get; } = title;
+        public string Conversation { get; } = conversation;
+        public string Draft { get; } = draft;
+        public string ExpectedDecision { get; } = expectedDecision;
+        public string Reason { get; } = reason;
+        public bool IsLoading { get; set; }
+        public string? ActualDecision { get; set; }
+        public string? ActualMessage { get; set; }
+        public string? Error { get; set; }
+        public bool IsClear { get; set; }
+    }
+
+    private sealed record SavedReviewCase(int Id, string? ActualDecision, string? ActualMessage, bool IsClear, string? Error);
+}

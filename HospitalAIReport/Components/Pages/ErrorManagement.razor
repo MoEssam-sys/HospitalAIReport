@@ -1,0 +1,364 @@
+@page "/error-management"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Data.Entities.Core
+@using HospitalAIReport.Services
+@inject ErrorTrackingService ErrorTrackingService
+
+<PageTitle>إدارة الأخطاء</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="mt-6">
+    <MudStack Row="true"
+              AlignItems="AlignItems.Center"
+              Justify="Justify.SpaceBetween"
+              Class="mb-2">
+        <MudText Typo="Typo.h4">إدارة الأخطاء</MudText>
+        <MudButton Variant="Variant.Outlined"
+                   StartIcon="@Icons.Material.Filled.Refresh"
+                   OnClick="ReloadAsync"
+                   Disabled="_loading">
+            تحديث
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body1" Class="mb-4">
+        عدّل الرسالة التي تظهر لمستخدم التقرير وإرشادات المعالجة، وراجع تفاصيل الأخطاء المسجلة.
+    </MudText>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <MudAlert Severity="_severity" Class="mb-4">@_message</MudAlert>
+    }
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudTabs Rounded="true" Elevation="1" KeepPanelsAlive="true">
+            <MudTabPanel Text="تعريف الرسائل" Icon="@Icons.Material.Filled.Message">
+                <MudText Typo="Typo.body2" Class="my-4">
+                    رسالة المستخدم تبقى عامة ومفهومة. إرشاد مسؤول النظام يوضح مكان مراجعة الإعداد.
+                </MudText>
+
+                @if (_definitions.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Warning">لا توجد تعريفات أخطاء في قاعدة البيانات.</MudAlert>
+                }
+                else
+                {
+                    @foreach (var definition in _definitions)
+                    {
+                        <MudPaper @key="definition.ErrorCode" Class="pa-4 mb-4" Outlined="true">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+                                <MudText Typo="Typo.h6">@definition.Category</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Info">
+                                    @definition.ErrorCode
+                                </MudChip>
+                            </MudStack>
+
+                            <MudGrid>
+                                <MudItem xs="12" md="6">
+                                    <MudTextField @bind-Value="definition.UserMessage"
+                                                  Label="الرسالة التي تظهر للمستخدم"
+                                                  Variant="Variant.Outlined"
+                                                  Lines="2"
+                                                  MaxLength="500"
+                                                  Counter="500"
+                                                  FullWidth="true" />
+                                </MudItem>
+                                <MudItem xs="12" md="6">
+                                    <MudTextField @bind-Value="definition.AdminGuidance"
+                                                  Label="إرشادات مسؤول النظام"
+                                                  Variant="Variant.Outlined"
+                                                  Lines="2"
+                                                  MaxLength="1500"
+                                                  Counter="1500"
+                                                  FullWidth="true" />
+                                </MudItem>
+                            </MudGrid>
+
+                            <MudStack Row="true" Justify="Justify.FlexEnd" Class="mt-3">
+                                <MudButton Color="Color.Primary"
+                                           Variant="Variant.Filled"
+                                           Disabled="_savingCode is not null"
+                                           OnClick="() => SaveDefinitionAsync(definition)">
+                                    @(_savingCode == definition.ErrorCode ? "جارٍ الحفظ..." : "حفظ")
+                                </MudButton>
+                            </MudStack>
+                        </MudPaper>
+                    }
+                }
+            </MudTabPanel>
+
+            <MudTabPanel Text="سجل الأخطاء" Icon="@Icons.Material.Filled.ErrorOutline">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="my-4">
+                    <MudText Typo="Typo.body2">أحدث 100 خطأ مسجل</MudText>
+                    <MudSpacer />
+                    <MudSelect T="string"
+                               @bind-Value="_statusFilter"
+                               Label="تصفية الحالة"
+                               Variant="Variant.Outlined"
+                               Margin="Margin.Dense"
+                               Style="min-width: 190px">
+                        <MudSelectItem Value="@AllStatus">كل الحالات</MudSelectItem>
+                        <MudSelectItem Value="@NewStatus">جديد</MudSelectItem>
+                        <MudSelectItem Value="@UnderReviewStatus">قيد المراجعة</MudSelectItem>
+                        <MudSelectItem Value="@ResolvedStatus">تم الحل</MudSelectItem>
+                    </MudSelect>
+                    <MudTextField @bind-Value="_search"
+                                  Placeholder="بحث بالكود أو التفاصيل"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Filled.Search"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Immediate="true"
+                                  Clearable="true" />
+                </MudStack>
+
+                @if (!FilteredEvents.Any())
+                {
+                    <MudAlert Severity="Severity.Info">لا توجد أخطاء مطابقة للبحث.</MudAlert>
+                }
+                else
+                {
+                    <MudExpansionPanels MultiExpansion="true">
+                        @foreach (var errorEvent in FilteredEvents)
+                        {
+                            <MudExpansionPanel @key="errorEvent.ErrorEventId"
+                                               Text="@GetEventHeader(errorEvent)">
+                                <MudGrid>
+                                    <MudItem xs="12">
+                                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                            <MudChip T="string" Color="@GetStatusColor(errorEvent.Status)">
+                                                @GetStatusLabel(errorEvent.Status)
+                                            </MudChip>
+                                            @if (errorEvent.ResolvedAt is not null)
+                                            {
+                                                <MudText Typo="Typo.caption">
+                                                    وقت الحل: @errorEvent.ResolvedAt.Value.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")
+                                                </MudText>
+                                            }
+                                        </MudStack>
+                                    </MudItem>
+                                    <MudItem xs="12">
+                                        <MudTextField @bind-Value="errorEvent.ResolutionNote"
+                                                      Label="ملاحظة مسؤول النظام عن المراجعة أو الحل"
+                                                      Variant="Variant.Outlined"
+                                                      Lines="2"
+                                                      MaxLength="1500"
+                                                      Counter="1500"
+                                                      FullWidth="true"
+                                                      Disabled="_savingEventId is not null" />
+                                    </MudItem>
+                                    <MudItem xs="12">
+                                        <MudStack Row="true" Spacing="2">
+                                            <MudButton Variant="Variant.Outlined"
+                                                       Color="Color.Warning"
+                                                       Disabled="_savingEventId is not null"
+                                                       OnClick="() => MarkUnderReviewAsync(errorEvent)">
+                                                قيد المراجعة
+                                            </MudButton>
+                                            <MudButton Variant="Variant.Filled"
+                                                       Color="Color.Success"
+                                                       Disabled="_savingEventId is not null"
+                                                       OnClick="() => MarkResolvedAsync(errorEvent)">
+                                                @(_savingEventId == errorEvent.ErrorEventId ? "جارٍ الحفظ..." : "تم الحل")
+                                            </MudButton>
+                                            @if (errorEvent.Status != "New")
+                                            {
+                                                <MudButton Variant="Variant.Text"
+                                                           Disabled="_savingEventId is not null"
+                                                           OnClick="() => MarkNewAsync(errorEvent)">
+                                                    إعادة إلى جديد
+                                                </MudButton>
+                                            }
+                                        </MudStack>
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <MudText Typo="Typo.subtitle2">رسالة النظام الفنية</MudText>
+                                        <MudPaper Class="pa-3 mt-1" Outlined="true">
+                                            <MudText Style="white-space:pre-wrap;overflow-wrap:anywhere">
+                                                @errorEvent.TechnicalMessage
+                                            </MudText>
+                                        </MudPaper>
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <MudText Typo="Typo.subtitle2">إرشادات المعالجة</MudText>
+                                        <MudPaper Class="pa-3 mt-1" Outlined="true">
+                                            <MudText>
+                                                @(errorEvent.Definition?.AdminGuidance ?? "لا توجد إرشادات لهذا النوع من الأخطاء.")
+                                            </MudText>
+                                        </MudPaper>
+                                    </MudItem>
+                                    @if (!string.IsNullOrWhiteSpace(errorEvent.ResolutionNote))
+                                    {
+                                        <MudItem xs="12">
+                                            <MudText Typo="Typo.subtitle2">ملاحظة الحل المسجلة</MudText>
+                                            <MudText>@errorEvent.ResolutionNote</MudText>
+                                        </MudItem>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(errorEvent.TechnicalDetails))
+                                    {
+                                        <MudItem xs="12">
+                                            <MudText Typo="Typo.subtitle2">تفاصيل تقنية</MudText>
+                                            <MudPaper Class="pa-3 mt-1" Outlined="true">
+                                                <MudText Style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:monospace">
+                                                    @errorEvent.TechnicalDetails
+                                                </MudText>
+                                            </MudPaper>
+                                        </MudItem>
+                                    }
+                                </MudGrid>
+                            </MudExpansionPanel>
+                        }
+                    </MudExpansionPanels>
+                }
+            </MudTabPanel>
+        </MudTabs>
+    }
+</MudContainer>
+
+@code {
+    private const string AllStatus = "All";
+    private const string NewStatus = "New";
+    private const string UnderReviewStatus = "UnderReview";
+    private const string ResolvedStatus = "Resolved";
+
+    private List<ErrorDefinition> _definitions = [];
+    private List<ErrorEvent> _events = [];
+    private string _message = string.Empty;
+    private string _search = string.Empty;
+    private string _statusFilter = "All";
+    private string? _savingCode;
+    private long? _savingEventId;
+    private Severity _severity = Severity.Info;
+    private bool _loading;
+
+    private IEnumerable<ErrorEvent> FilteredEvents
+    {
+        get
+        {
+            var events = _events.AsEnumerable();
+            if (_statusFilter != "All")
+            {
+                events = events.Where(item => item.Status == _statusFilter);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_search))
+            {
+                events = events.Where(item =>
+                    item.ErrorCode.Contains(_search, StringComparison.OrdinalIgnoreCase)
+                    || item.TechnicalMessage.Contains(_search, StringComparison.OrdinalIgnoreCase)
+                    || (item.Source?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+
+            return events;
+        }
+    }
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        _message = string.Empty;
+        try
+        {
+            _definitions = await ErrorTrackingService.GetDefinitionsAsync();
+            _events = await ErrorTrackingService.GetRecentEventsAsync();
+        }
+        catch (Exception)
+        {
+            _message = "تعذر تحميل إعدادات الأخطاء وسجلها من قاعدة بيانات المنتج.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task SaveDefinitionAsync(ErrorDefinition definition)
+    {
+        _savingCode = definition.ErrorCode;
+        _message = string.Empty;
+        try
+        {
+            await ErrorTrackingService.UpdateDefinitionAsync(
+                definition.ErrorCode,
+                definition.UserMessage,
+                definition.AdminGuidance);
+            _message = $"تم حفظ تعريف الخطأ {definition.ErrorCode}.";
+            _severity = Severity.Success;
+        }
+        catch (Exception)
+        {
+            _message = "تعذر حفظ التغيير. تأكد من كتابة رسالة المستخدم وإرشادات مسؤول النظام.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _savingCode = null;
+        }
+    }
+
+    private async Task SaveEventStatusAsync(ErrorEvent errorEvent, string status)
+    {
+        _savingEventId = errorEvent.ErrorEventId;
+        _message = string.Empty;
+        try
+        {
+            await ErrorTrackingService.UpdateEventStatusAsync(
+                errorEvent.ErrorEventId,
+                status,
+                errorEvent.ResolutionNote);
+            errorEvent.Status = status;
+            errorEvent.ResolvedAt = status == "Resolved" ? DateTime.UtcNow : null;
+            _message = status switch
+            {
+                "UnderReview" => "تم تحديث الحالة إلى قيد المراجعة.",
+                "Resolved" => "تم تسجيل الخطأ على أنه محلول.",
+                _ => "تمت إعادة الخطأ إلى قائمة الجديد."
+            };
+            _severity = Severity.Success;
+        }
+        catch (Exception)
+        {
+            _message = "تعذر تحديث حالة الخطأ. حاول مرة أخرى.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _savingEventId = null;
+        }
+    }
+
+    private Task MarkUnderReviewAsync(ErrorEvent errorEvent) =>
+        SaveEventStatusAsync(errorEvent, "UnderReview");
+
+    private Task MarkResolvedAsync(ErrorEvent errorEvent) =>
+        SaveEventStatusAsync(errorEvent, "Resolved");
+
+    private Task MarkNewAsync(ErrorEvent errorEvent) =>
+        SaveEventStatusAsync(errorEvent, "New");
+
+    private static string GetStatusLabel(string status) => status switch
+    {
+        "UnderReview" => "قيد المراجعة",
+        "Resolved" => "تم الحل",
+        _ => "جديد"
+    };
+
+    private static Color GetStatusColor(string status) => status switch
+    {
+        "UnderReview" => Color.Warning,
+        "Resolved" => Color.Success,
+        _ => Color.Info
+    };
+
+    private static string GetEventHeader(ErrorEvent errorEvent) =>
+        $"{GetStatusLabel(errorEvent.Status)} — {errorEvent.OccurredAt.ToLocalTime():yyyy/MM/dd HH:mm:ss} — " +
+        $"{errorEvent.ErrorCode} — {errorEvent.TechnicalMessage}";
+}

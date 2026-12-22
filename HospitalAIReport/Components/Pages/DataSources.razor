@@ -1,0 +1,102 @@
+@page "/data-sources"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Data.Entities.Core
+@using HospitalAIReport.Services
+@using Microsoft.EntityFrameworkCore
+@inject DataSourceManagementService DataSourceService
+@inject IDbContextFactory<HospitalAIReport.Data.HospitalAIReportDbContext> DbContextFactory
+
+<PageTitle>مصدر بيانات HIS</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Medium" Class="mt-6">
+    <MudText Typo="Typo.h4" GutterBottom="true">مصدر بيانات HIS</MudText>
+    <MudText Typo="Typo.body1" Class="mb-4">
+        هذه الشاشة تعرض الاتصال المضبوط حاليًا في إعدادات تشغيل البرنامج. بيانات الدخول السرية لا تظهر هنا ولا تُحفظ في سجل المصدر.
+    </MudText>
+
+    @if (_configured is not null)
+    {
+        <MudPaper Class="pa-4 mb-4">
+            <MudText Typo="Typo.h6" Class="mb-3">الاتصال الحالي</MudText>
+            <MudGrid>
+                <MudItem xs="12" sm="6"><MudText><b>السيرفر:</b> @_configured.ServerName</MudText></MudItem>
+                <MudItem xs="12" sm="6"><MudText><b>قاعدة البيانات:</b> @_configured.DatabaseName</MudText></MudItem>
+                <MudItem xs="12" sm="6"><MudText><b>نوع الدخول:</b> @AuthenticationLabel(_configured.AuthenticationType)</MudText></MudItem>
+                <MudItem xs="12" sm="6"><MudText><b>حالة التسجيل:</b> @(_registered ? "مسجل في قاعدة المنتج" : "لم يُختبر أو يُسجل بعد")</MudText></MudItem>
+                @if (_lastTestAt is not null)
+                {
+                    <MudItem xs="12"><MudText><b>آخر اختبار ناجح:</b> @_lastTestAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</MudText></MudItem>
+                }
+            </MudGrid>
+            <MudButton Class="mt-4" Variant="Variant.Filled" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Link" OnClick="TestConnectionAsync" Disabled="_busy">
+                اختبار الاتصال وتسجيل المصدر
+            </MudButton>
+        </MudPaper>
+    }
+
+    @if (_busy)
+    {
+        <MudProgressLinear Indeterminate="true" Class="mb-3" />
+    }
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <MudAlert Severity="_severity">@_message</MudAlert>
+    }
+
+    <MudAlert Severity="Severity.Info" Class="mt-4">
+        الخطوة الحالية تثبت مصدر HIS واحدًا فقط. تغيير بيانات الاتصال أو إضافة مصادر أخرى ليس متاحًا من هذه الشاشة بعد.
+    </MudAlert>
+</MudContainer>
+
+@code {
+    private ConfiguredDataSource? _configured;
+    private bool _registered;
+    private DateTime? _lastTestAt;
+    private bool _busy;
+    private string _message = string.Empty;
+    private Severity _severity = Severity.Info;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _configured = DataSourceService.GetConfiguredSource();
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var source = await db.DataSources.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Code == "HIS_DEFAULT");
+            _registered = source is not null;
+            _lastTestAt = source?.LastConnectionTestAt;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _message = ex.Message;
+            _severity = Severity.Error;
+        }
+    }
+
+    private async Task TestConnectionAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _message = string.Empty;
+        try
+        {
+            var result = await DataSourceService.TestAndRegisterAsync();
+            _message = result.Message;
+            _severity = result.Succeeded ? Severity.Success : Severity.Error;
+            if (result.Succeeded)
+            {
+                _registered = true;
+                _lastTestAt = result.TestedAt;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string AuthenticationLabel(string type) => type == "Windows" ? "Windows Authentication" : "SQL Login";
+}

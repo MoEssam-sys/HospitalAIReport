@@ -1,0 +1,58 @@
+@inject IWebHostEnvironment Environment
+
+<MudPaper Class="pa-3 navigation-panel" Elevation="0">
+    <MudText Typo="Typo.h6" Class="px-3 py-2">HospitalAIReport</MudText>
+    <MudDivider Class="mb-2" />
+
+    <MudNavMenu>
+        <MudNavLink Href="/"
+                    Match="NavLinkMatch.All"
+                    Icon="@Icons.Material.Filled.Chat">
+            المحادثة
+        </MudNavLink>
+
+        <MudNavLink Href="/knowledge-settings"
+                    Icon="@Icons.Material.Filled.Settings">
+            معرفة التقارير
+        </MudNavLink>
+
+        <MudNavLink Href="/schema-catalog"
+                    Icon="@Icons.Material.Filled.Storage">
+            مخطط قاعدة البيانات
+        </MudNavLink>
+
+        <MudNavLink Href="/data-sources"
+                    Icon="@Icons.Material.Filled.Dns">
+            مصدر بيانات HIS
+        </MudNavLink>
+
+        <MudNavLink Href="/column-settings"
+                    Icon="@Icons.Material.Filled.ViewColumn">
+            إدارة الأعمدة
+        </MudNavLink>
+
+        <MudNavLink Href="/relationship-settings"
+                    Icon="@Icons.Material.Filled.Link">
+            العلاقات بين الجداول
+        </MudNavLink>
+
+        <MudNavLink Href="/error-management"
+                    Icon="@Icons.Material.Filled.ErrorOutline">
+            إدارة الأخطاء
+        </MudNavLink>
+
+        @if (Environment.IsDevelopment())
+        {
+            <MudDivider Class="my-2" />
+            <MudText Typo="Typo.overline" Class="px-3">أدوات التطوير</MudText>
+            <MudNavLink Href="/schema-test"
+                        Icon="@Icons.Material.Filled.BugReport">
+                اختبار قراءة المخطط
+            </MudNavLink>
+            <MudNavLink Href="/arabic-review-lab"
+                        Icon="@Icons.Material.Filled.Spellcheck">
+                تقييم مراجعة العربي
+            </MudNavLink>
+        }
+    </MudNavMenu>
+</MudPaper>

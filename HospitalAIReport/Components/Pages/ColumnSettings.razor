@@ -1,0 +1,360 @@
+@page "/column-settings"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Data.Entities.Knowledge
+@using HospitalAIReport.Services
+@inject SchemaCatalogService CatalogService
+@inject ErrorTrackingService ErrorTrackingService
+
+<PageTitle>إدارة الأعمدة</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-6">
+    <MudText Typo="Typo.h4" GutterBottom="true">إدارة الأعمدة</MudText>
+    <MudText Typo="Typo.body1" Class="mb-4">
+        احفظ إعدادات العمود كمسودة أولًا، ثم اعتمده بعد المراجعة. الاعتماد يفتح استخدام العمود للـAI، وخيارات العرض والتصفية والتجميع والربط تحدد ما المسموح به.
+    </MudText>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <MudAlert Severity="_severity" Class="mb-4">@_message</MudAlert>
+    }
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_tables.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">
+            استورد مخطط قاعدة البيانات أولًا حتى تظهر الجداول وأعمدتها هنا.
+        </MudAlert>
+    }
+    else
+    {
+        <MudPaper Class="pa-4 mb-4" Outlined="true">
+            <MudSelect T="int"
+                       Value="_selectedTableId"
+                       ValueChanged="TableChanged"
+                       Label="الجدول"
+                       Variant="Variant.Outlined">
+                @foreach (var table in _tables.Where(item => item.IsPresent))
+                {
+                    <MudSelectItem Value="@table.TableId">
+                        @($"{table.SchemaName}.{table.TableName}")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+
+            @if (SelectedTable is not null)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-3">
+                    <MudText Typo="Typo.subtitle1">
+                        @SelectedTable.Columns.Count(column => column.IsPresent) أعمدة
+                    </MudText>
+                    <MudChip T="string"
+                             Color="@(SelectedTable.IsAllowedForAI && SelectedTable.ApprovalStatus == "Approved" ? Color.Success : Color.Warning)"
+                             Size="Size.Small">
+                        @(SelectedTable.IsAllowedForAI && SelectedTable.ApprovalStatus == "Approved" ? "الجدول معتمد" : "الجدول غير معتمد")
+                    </MudChip>
+                </MudStack>
+                <MudText Typo="Typo.caption" Class="mt-1">
+                    لازم يكون الجدول معتمدًا أيضًا. الاعتماد خطوة تفعيل منفصلة عن اختيار طريقة استخدام العمود.
+                </MudText>
+            }
+        </MudPaper>
+
+        @if (SelectedTable is not null && SelectedColumns.Count > 0)
+        {
+            <MudExpansionPanels MultiExpansion="true">
+                @foreach (var column in SelectedColumns)
+                {
+                    <MudExpansionPanel @key="column.ColumnId" Text="@GetColumnHeader(column)">
+                        <MudGrid>
+                            <MudItem xs="12" md="4">
+                                <MudTextField Value="column.ColumnName"
+                                              Label="الاسم الفعلي"
+                                              Variant="Variant.Outlined"
+                                              ReadOnly="true" />
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                <MudTextField Value="column.DataType"
+                                              Label="نوع البيانات"
+                                              Variant="Variant.Outlined"
+                                              ReadOnly="true" />
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                <MudTextField @bind-Value="column.DisplayNameAr"
+                                              Label="الاسم بالعربي"
+                                              Variant="Variant.Outlined"
+                                              MaxLength="200"
+                                              Counter="200" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="column.DisplayNameEn"
+                                              Label="الاسم بالإنجليزية (اختياري)"
+                                              Variant="Variant.Outlined"
+                                              MaxLength="200"
+                                              Counter="200" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="column.Description"
+                                              Label="المعنى والاستخدام"
+                                              Variant="Variant.Outlined"
+                                              Lines="2"
+                                              MaxLength="1000"
+                                              Counter="1000" />
+                            </MudItem>
+
+                            <MudItem xs="12">
+                                <MudText Typo="Typo.subtitle2" Class="mb-1">الاستخدامات المسموحة</MudText>
+                                <MudGrid>
+                                    <MudItem xs="12" sm="6" md="3">
+                                        <MudCheckBox T="bool" @bind-Value="column.AllowSelect" Label="عرض في التقرير" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="3">
+                                        <MudCheckBox T="bool" @bind-Value="column.AllowFilter" Label="التصفية" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="3">
+                                        <MudCheckBox T="bool" @bind-Value="column.AllowAggregate" Label="التجميع والحساب" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="3">
+                                        <MudCheckBox T="bool" @bind-Value="column.AllowJoin" Label="الربط بجداول أخرى" />
+                                    </MudItem>
+                                </MudGrid>
+                            </MudItem>
+
+                            <MudItem xs="12">
+                                <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center">
+                                    <MudSpacer />
+                                    <MudButton Color="Color.Primary"
+                                               Variant="Variant.Filled"
+                                               Disabled="_savingColumnId is not null"
+                                               OnClick="() => SaveColumnAsync(column)">
+                                        @(_savingColumnId == column.ColumnId ? "جارٍ الحفظ..." : "حفظ كمسودة")
+                                    </MudButton>
+                                    <MudButton Color="@(IsApproved(column) ? Color.Warning : Color.Success)"
+                                               Variant="Variant.Outlined"
+                                               Disabled="IsApprovalDisabled(column)"
+                                               OnClick="() => ToggleApprovalAsync(column)">
+                                        @(IsApproved(column) ? "إلغاء الاعتماد" : "اعتماد الإعدادات المحفوظة")
+                                    </MudButton>
+                                </MudStack>
+                            </MudItem>
+                            @if (!IsApproved(column) && GetApprovalBlockReason(column) is { } approvalReason)
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Info" Dense="true">
+                                        @approvalReason
+                                    </MudAlert>
+                                </MudItem>
+                            }
+                            @if (!IsApproved(column) && IsDirty(column))
+                            {
+                                <MudItem xs="12">
+                                    <MudText Typo="Typo.caption" Color="Color.Warning">
+                                        احفظ التعديلات كمسودة أولًا؛ بعدها تقدر تعتمد الإعدادات المحفوظة.
+                                    </MudText>
+                                </MudItem>
+                            }
+                        </MudGrid>
+                    </MudExpansionPanel>
+                }
+            </MudExpansionPanels>
+        }
+        else if (SelectedTable is not null)
+        {
+            <MudAlert Severity="Severity.Info">لا توجد أعمدة حالية لهذا الجدول. حدّث المخطط من صفحة مخطط قاعدة البيانات.</MudAlert>
+        }
+    }
+</MudContainer>
+
+@code {
+    private List<DatabaseTable> _tables = [];
+    private readonly Dictionary<int, ColumnSettingsSnapshot> _savedSettings = [];
+    private int _selectedTableId;
+    private int? _savingColumnId;
+    private string _message = string.Empty;
+    private Severity _severity = Severity.Info;
+    private bool _loading;
+
+    private DatabaseTable? SelectedTable =>
+        _tables.SingleOrDefault(table => table.TableId == _selectedTableId);
+
+    private List<DatabaseColumn> SelectedColumns =>
+        SelectedTable?.Columns
+            .Where(column => column.IsPresent)
+            .OrderBy(column => column.OrdinalPosition)
+            .ToList() ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _loading = true;
+        try
+        {
+            _tables = await CatalogService.GetTablesAsync();
+            var firstTable = _tables.FirstOrDefault(table => table.IsPresent);
+            if (firstTable is not null)
+            {
+                _selectedTableId = firstTable.TableId;
+            }
+
+            foreach (var column in _tables.SelectMany(table => table.Columns))
+            {
+                _savedSettings[column.ColumnId] = CreateSnapshot(column);
+            }
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "ColumnSettings.Load");
+            _message = "تعذر تحميل الأعمدة من مخطط قاعدة البيانات.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private Task TableChanged(int tableId)
+    {
+        _selectedTableId = tableId;
+        _message = string.Empty;
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveColumnAsync(DatabaseColumn column)
+    {
+        _savingColumnId = column.ColumnId;
+        _message = string.Empty;
+        try
+        {
+            await CatalogService.UpdateColumnSettingsAsync(
+                column.ColumnId,
+                column.DisplayNameAr,
+                column.DisplayNameEn,
+                column.Description,
+                column.AllowSelect,
+                column.AllowFilter,
+                column.AllowAggregate,
+                column.AllowJoin);
+            column.ApprovalStatus = "Pending";
+            _savedSettings[column.ColumnId] = CreateSnapshot(column);
+            _message = $"تم حفظ إعدادات {column.ColumnName} كمسودة. راجعها ثم اعتمدها لتصبح متاحة للـAI.";
+            _severity = Severity.Success;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _message = ex.Message;
+            _severity = Severity.Warning;
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "ColumnSettings.Save");
+            _message = "تعذر حفظ إعدادات العمود.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _savingColumnId = null;
+        }
+    }
+
+    private async Task ToggleApprovalAsync(DatabaseColumn column)
+    {
+        var approve = !IsApproved(column);
+        if (approve && IsDirty(column))
+        {
+            _message = "احفظ التعديلات كمسودة أولًا، ثم اعتمد الإعدادات المحفوظة.";
+            _severity = Severity.Warning;
+            return;
+        }
+
+        _savingColumnId = column.ColumnId;
+        _message = string.Empty;
+        try
+        {
+            await CatalogService.SetColumnApprovalAsync(column.ColumnId, approve);
+            column.ApprovalStatus = approve ? "Approved" : "Pending";
+            _message = approve
+                ? $"تم اعتماد العمود {column.ColumnName}، وسيستخدمه الـAI وفق الاستخدامات المسموحة فقط."
+                : $"تم إلغاء اعتماد العمود {column.ColumnName} وإيقاف استخدامه في التقارير.";
+            _severity = Severity.Success;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _message = ex.Message;
+            _severity = Severity.Warning;
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "ColumnSettings.Approval");
+            _message = "تعذر تغيير حالة اعتماد العمود.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _savingColumnId = null;
+        }
+    }
+
+    private string GetColumnHeader(DatabaseColumn column)
+    {
+        var status = IsApproved(column) ? "معتمد" : "مسودة غير معتمدة";
+        var label = string.IsNullOrWhiteSpace(column.DisplayNameAr)
+            ? column.ColumnName
+            : $"{column.ColumnName} — {column.DisplayNameAr}";
+        return $"{label} ({column.DataType}) — {status}";
+    }
+
+    private static bool IsApproved(DatabaseColumn column) =>
+        column.ApprovalStatus == "Approved";
+
+    private bool IsApprovalDisabled(DatabaseColumn column)
+    {
+        return _savingColumnId is not null
+            || (!IsApproved(column) && GetApprovalBlockReason(column) is not null);
+    }
+
+    private string? GetApprovalBlockReason(DatabaseColumn column)
+    {
+        if (SelectedTable is not
+            {
+                IsAllowedForAI: true,
+                ApprovalStatus: "Approved"
+            })
+        {
+            return "اعتمد الجدول أولًا من صفحة «مخطط قاعدة البيانات».";
+        }
+
+        if (!column.AllowSelect && !column.AllowFilter
+            && !column.AllowAggregate && !column.AllowJoin)
+        {
+            return "حدد استخدامًا واحدًا على الأقل للعمود قبل اعتماده.";
+        }
+
+        if (IsDirty(column))
+        {
+            return "احفظ الإعدادات كمسودة أولًا، ثم اعتمد الإعدادات المحفوظة.";
+        }
+
+        return null;
+    }
+
+    private bool IsDirty(DatabaseColumn column) =>
+        !_savedSettings.TryGetValue(column.ColumnId, out var saved)
+        || saved != CreateSnapshot(column);
+
+    private static ColumnSettingsSnapshot CreateSnapshot(DatabaseColumn column) =>
+        new(column.DisplayNameAr, column.DisplayNameEn, column.Description,
+            column.AllowSelect, column.AllowFilter, column.AllowAggregate,
+            column.AllowJoin);
+
+    private sealed record ColumnSettingsSnapshot(
+        string? DisplayNameAr,
+        string? DisplayNameEn,
+        string? Description,
+        bool AllowSelect,
+        bool AllowFilter,
+        bool AllowAggregate,
+        bool AllowJoin);
+}

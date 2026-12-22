@@ -1,0 +1,287 @@
+@page "/"
+@using HospitalAIReport.Models
+@using HospitalAIReport.Services
+@using System.Text.Json
+
+@inject AIReportService ReportService
+@inject ReportExecutionService ExecutionService
+@inject ErrorTrackingService ErrorTrackingService
+@inject ILoggerFactory LoggerFactory
+@inject IJSRuntime JS
+
+<MudPaper Class="pa-4" Elevation="2">
+
+    <MudStack Row="true"
+              AlignItems="AlignItems.Center"
+              Justify="Justify.SpaceBetween">
+
+        <MudText Typo="Typo.h5">
+            AI Reports Assistant
+        </MudText>
+
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Outlined"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="NewChat"
+                   Disabled="_isLoading">
+
+            محادثة جديدة
+
+        </MudButton>
+
+        <MudButton Href="/knowledge-settings"
+                   Color="Color.Secondary"
+                   Variant="Variant.Outlined"
+                   StartIcon="@Icons.Material.Filled.Settings"
+                   Disabled="_isLoading">
+            إعداد المعرفة
+        </MudButton>
+
+    </MudStack>
+
+    <MudDivider Class="my-4" />
+
+    <MudStack id="report-chat-messages"
+              Spacing="4"
+              Style="min-height:400px;
+        max-height:650px;
+        overflow-y:auto;">
+
+        @if (_chatItems.Count == 0)
+        {
+            <MudText Typo="Typo.h6"
+                     Align="Align.Center"
+                     Color="Color.Secondary"
+                     Class="mt-10">
+
+                أهلاً بيك، تحب تعمل تقرير عن إيه؟
+
+            </MudText>
+        }
+
+        @foreach (var item in _chatItems)
+        {
+            @if (item.IsUser)
+            {
+                <MudStack Row="true"
+                          Justify="Justify.FlexEnd">
+
+                    <MudPaper Class="pa-3"
+                              Elevation="0"
+                              Style="background:#eee9ff;
+                        color:#33265e;
+                        max-width:85%;
+                        border-radius:16px;">
+
+                        <MudText Style="white-space:pre-wrap;">
+                            @item.Text
+                        </MudText>
+
+                    </MudPaper>
+
+                </MudStack>
+            }
+            else
+            {
+                <MudStack Row="true"
+                          AlignItems="AlignItems.Start">
+
+                    <MudAvatar Color="Color.Primary">
+                        <MudIcon Icon="@Icons.Material.Filled.SmartToy" />
+                    </MudAvatar>
+
+                    <MudPaper Class="pa-3"
+                              Elevation="0"
+                              Outlined="true"
+                              Style="width:90%;border-radius:16px;">
+
+                        @if (!string.IsNullOrWhiteSpace(item.Text))
+                        {
+                            <MudText Class="mb-2">
+                                @item.Text
+                            </MudText>
+                        }
+
+                        @if (item.Report != null)
+                        {
+                            <DynamicReportTable Result="@item.Report" />
+                        }
+
+                    </MudPaper>
+
+                </MudStack>
+            }
+        }
+
+        @if (_isLoading)
+        {
+            <MudStack Row="true"
+                      AlignItems="AlignItems.Center">
+
+                <MudProgressCircular Size="Size.Small"
+                                     Color="Color.Primary"
+                                     Indeterminate="true" />
+
+                <MudText>
+                    جاري إعداد التقرير...
+                </MudText>
+
+            </MudStack>
+        }
+
+    </MudStack>
+
+    <MudDivider Class="my-4" />
+
+    <MudStack Row="true"
+              AlignItems="AlignItems.Center">
+
+        <MudTextField T="string"
+                      @bind-Value="_prompt"
+                      Placeholder="اكتب التقرير المطلوب..."
+                      Variant="Variant.Outlined"
+                      Immediate="true"
+                      Lines="2"
+                      Class="report-chat-input"
+                      Disabled="_isLoading" />
+
+        <MudIconButton Icon="@Icons.Material.Filled.Send"
+                       Color="Color.Primary"
+                       Variant="Variant.Filled"
+                       Class="report-chat-send"
+                       OnClick="SendAsync"
+                       Disabled="@(_isLoading || string.IsNullOrWhiteSpace(_prompt))" />
+
+    </MudStack>
+
+</MudPaper>
+
+@code {
+
+    private string _prompt = string.Empty;
+
+    private bool _isLoading;
+
+    private readonly List<ReportChatItem> _chatItems = new();
+
+    private readonly List<AIChatMessage> _history = new();
+
+    private async Task SendAsync()
+    {
+        if (_isLoading || string.IsNullOrWhiteSpace(_prompt))
+            return;
+
+        var userMessage = _prompt.Trim();
+
+        _chatItems.Add(new ReportChatItem
+        {
+            IsUser = true,
+            Text = userMessage
+        });
+
+        _prompt = string.Empty;
+        _isLoading = true;
+        _scrollChatAfterRender = true;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var report =
+                await ReportService.GenerateReportAsync(
+                    userMessage,
+                    _history.TakeLast(8).ToArray()
+                );
+
+            ReportResult? result = null;
+
+            if (report.Status == "report")
+            {
+                result = await ExecutionService.ExecuteAsync(
+                    report
+                );
+            }
+
+            string responseText = report.Status == "report"
+                ? "تم إعداد التقرير المطلوب."
+                : report.Message;
+
+            _chatItems.Add(new ReportChatItem
+            {
+                IsUser = false,
+                Text = responseText,
+                Report = result
+            });
+
+            _history.Add(new AIChatMessage
+            {
+                Role = "user",
+                Content = userMessage
+            });
+
+            _history.Add(new AIChatMessage
+            {
+                Role = "assistant",
+
+                Content = JsonSerializer.Serialize(
+                    report,
+                    new JsonSerializerOptions
+                    {
+                        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                    })
+            });
+
+        }
+        catch (Exception ex)
+        {
+            LoggerFactory.CreateLogger("HospitalAIReport.ReportChat")
+                .LogError(ex, "Failed to generate or execute a report.");
+
+            var friendlyMessage = await ErrorTrackingService.RecordAndGetUserMessageAsync(
+                ex,
+                "ReportChat");
+
+            _chatItems.Add(new ReportChatItem
+            {
+                IsUser = false,
+                Text = friendlyMessage
+            });
+        }
+        finally
+        {
+            _isLoading = false;
+            _scrollChatAfterRender = true;
+            _focusInputAfterRender = true;
+        }
+    }
+
+    private async Task NewChat()
+    {
+        _chatItems.Clear();
+
+        _history.Clear();
+
+        _prompt = string.Empty;
+        _focusInputAfterRender = true;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private bool _scrollChatAfterRender;
+    private bool _focusInputAfterRender = true;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender || _focusInputAfterRender)
+        {
+            _focusInputAfterRender = false;
+            await JS.InvokeVoidAsync("focusReportChatInput");
+        }
+
+        if (_scrollChatAfterRender)
+        {
+            _scrollChatAfterRender = false;
+            await JS.InvokeVoidAsync(
+                "scrollReportChatToBottom",
+                "report-chat-messages");
+        }
+    }
+}

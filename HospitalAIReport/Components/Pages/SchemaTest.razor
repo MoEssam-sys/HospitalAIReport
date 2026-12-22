@@ -1,0 +1,85 @@
+@page "/schema-test"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Services
+@inject DatabaseSchemaService SchemaService
+@inject ErrorTrackingService ErrorTrackingService
+@inject IWebHostEnvironment Environment
+
+<PageTitle>اختبار مخطط قاعدة البيانات</PageTitle>
+
+@if (Environment.IsDevelopment())
+{
+    <MudPaper Class="pa-5">
+        <MudText Typo="Typo.h5" Class="mb-4">
+            اختبار مخطط قاعدة البيانات
+        </MudText>
+
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="LoadSchemaAsync"
+                   Disabled="_isLoading"
+                   StartIcon="@Icons.Material.Filled.Storage">
+            تحميل المخطط
+        </MudButton>
+
+        @if (_isLoading)
+        {
+            <MudProgressLinear Indeterminate="true" Class="mt-4" />
+        }
+
+        @if (!string.IsNullOrEmpty(_schema))
+        {
+            <MudPaper Outlined="true" Class="pa-4 mt-4">
+                <MudText Style="white-space: pre-wrap; font-family: monospace;">
+                    @_schema
+                </MudText>
+            </MudPaper>
+        }
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <MudAlert Severity="Severity.Error" Class="mt-4">
+                @_error
+            </MudAlert>
+        }
+    </MudPaper>
+}
+else
+{
+    <MudAlert Severity="Severity.Info">
+        أداة اختبار مخطط قاعدة البيانات متاحة في بيئة التطوير فقط.
+    </MudAlert>
+}
+
+@code {
+    private string _schema = string.Empty;
+    private string _error = string.Empty;
+    private bool _isLoading;
+
+    private async Task LoadSchemaAsync()
+    {
+        if (!Environment.IsDevelopment() || _isLoading)
+        {
+            return;
+        }
+
+        _isLoading = true;
+        _error = string.Empty;
+        _schema = string.Empty;
+
+        try
+        {
+            _schema = await SchemaService.GetSchemaAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "SchemaTest.Load");
+            _error = "تعذر تحميل المخطط. راجع سجل الأخطاء أو تواصل مع مسؤول النظام.";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+}

@@ -1,0 +1,114 @@
+@page "/knowledge-settings"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Services
+@inject BusinessKnowledgeService KnowledgeService
+@inject ErrorTrackingService ErrorTrackingService
+
+<PageTitle>معرفة التقارير</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="mt-6">
+    <MudText Typo="Typo.h4" GutterBottom="true">
+        معرفة مساعد التقارير
+    </MudText>
+
+    <MudText Typo="Typo.body1" Class="mb-4">
+        القواعد المكتوبة هنا تُضاف إلى تعليمات الذكاء الاصطناعي مع مخطط قاعدة البيانات.
+        استخدم أسماء الجداول والأعمدة الفعلية، واشرح العلاقات ومعاني القيم.
+    </MudText>
+
+    <MudAlert Severity="Severity.Info" Class="mb-4">
+        اكتب تعريفات العمل فقط. لا تضع بيانات مرضى أو كلمات مرور أو أوامر SQL للتنفيذ.
+    </MudAlert>
+
+    <MudPaper Class="pa-4">
+        <MudTextField @bind-Value="_knowledge"
+                      Label="قواعد العمل وربط المعاني بالمخطط"
+                      Lines="16"
+                      Sizing="InputSizing.Auto"
+                      Variant="Variant.Outlined"
+                      FullWidth="true"
+                      Disabled="_loading || _saving" />
+
+        <MudStack Row="true" Spacing="2" Class="mt-4">
+            <MudButton Color="Color.Primary"
+                       Variant="Variant.Filled"
+                       OnClick="SaveAsync"
+                       Disabled="_loading || _saving">
+                حفظ المعرفة
+            </MudButton>
+
+            <MudButton Href="/"
+                       Variant="Variant.Outlined"
+                       Disabled="_saving">
+                العودة للمحادثة
+            </MudButton>
+
+            <MudButton Href="/schema-catalog"
+                       Variant="Variant.Outlined"
+                       Disabled="_saving">
+                مخطط قاعدة البيانات
+            </MudButton>
+
+            <MudButton Href="/relationship-settings"
+                       Variant="Variant.Outlined"
+                       Disabled="_saving">
+                العلاقات بين الجداول
+            </MudButton>
+        </MudStack>
+
+        @if (!string.IsNullOrWhiteSpace(_message))
+        {
+            <MudAlert Severity="_severity" Class="mt-4">@_message</MudAlert>
+        }
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private string _knowledge = string.Empty;
+    private string _message = string.Empty;
+    private Severity _severity = Severity.Info;
+    private bool _loading;
+    private bool _saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _loading = true;
+        try
+        {
+            _knowledge = await KnowledgeService.GetBusinessKnowledgeAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "KnowledgeSettings.Load");
+            _message = "تعذر تحميل المعرفة. تأكد من إعداد قاعدة بيانات المنتج.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _message = string.Empty;
+        try
+        {
+            await KnowledgeService.SaveBusinessKnowledgeAsync(_knowledge);
+            _message = "تم حفظ المعرفة. ستدخل في سياق طلبات التقارير التالية.";
+            _severity = Severity.Success;
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "KnowledgeSettings.Save");
+            _message = "تعذر حفظ المعرفة في قاعدة بيانات المنتج.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

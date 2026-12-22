@@ -1,0 +1,227 @@
+﻿@using HospitalAIReport.Models
+@using HospitalAIReport.Services
+@using Microsoft.JSInterop
+
+@inject ExcelExportService ExcelService
+@inject ErrorTrackingService ErrorTrackingService
+@inject IJSRuntime JS
+
+<MudPaper Class="pa-4"
+          Outlined="true">
+
+    <MudStack Row="true"
+              AlignItems="AlignItems.Center"
+              Justify="Justify.SpaceBetween">
+
+        <MudTextField T="string"
+                      @bind-Value="Result.Title"
+                      Variant="Variant.Text"
+                      Label="عنوان التقرير"
+                      Immediate="true" />
+
+        <MudStack Row="true"
+                  AlignItems="AlignItems.Center">
+
+            <MudButton Color="Color.Success"
+                       Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.FileDownload"
+                       OnClick="ExportExcelAsync"
+                       Disabled="_isExporting">
+
+                Export Excel
+
+            </MudButton>
+
+            <MudButton Color="Color.Error"
+                       Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                       OnClick="PrintReportAsync"
+                       Disabled="_isPrinting">
+
+                Print / PDF
+
+            </MudButton>
+
+        </MudStack>
+
+    </MudStack>
+
+    @if (!string.IsNullOrWhiteSpace(_exportError))
+    {
+        <MudAlert Severity="Severity.Error"
+                  Class="my-2">
+
+            @_exportError
+
+        </MudAlert>
+    }
+
+    <MudChip T="string"
+             Color="Color.Primary"
+             Size="Size.Small"
+             Class="my-2">
+
+        عدد الصفوف: @Result.Rows.Count
+
+    </MudChip>
+
+    @if (Result.IsTruncated)
+    {
+        <MudAlert Severity="Severity.Warning">
+            تم عرض أول 1000 صف فقط.
+        </MudAlert>
+    }
+
+    <MudTable T="ReportRow"
+              Items="@Result.Rows"
+              Dense="true"
+              Hover="true"
+              Striped="true"
+              Bordered="true"
+              Elevation="0"
+              RowsPerPage="10">
+
+        <HeaderContent>
+
+            @foreach (var column in Result.Columns)
+            {
+                <MudTh>
+                    @column.Title
+                </MudTh>
+            }
+
+        </HeaderContent>
+
+        <RowTemplate Context="row">
+
+            @for (int i = 0; i < Result.Columns.Count; i++)
+            {
+                var column = Result.Columns[i];
+                var value = row.Values[i];
+
+                <MudTd DataLabel="@column.Title">
+                    @FormatCell(value)
+                </MudTd>
+            }
+
+        </RowTemplate>
+
+        <NoRecordsContent>
+
+            <MudText>
+                لا توجد بيانات.
+            </MudText>
+
+        </NoRecordsContent>
+
+        <PagerContent>
+            <MudTablePager />
+        </PagerContent>
+
+    </MudTable>
+
+</MudPaper>
+
+@code {
+
+    [Parameter, EditorRequired]
+    public ReportResult Result { get; set; } = default!;
+
+    private bool _isExporting;
+
+    private string _exportError = string.Empty;
+
+    private bool _isPrinting;
+
+    private async Task ExportExcelAsync()
+    {
+        if (_isExporting)
+            return;
+
+        _isExporting = true;
+        _exportError = string.Empty;
+
+        try
+        {
+            using var stream =
+                ExcelService.Export(Result);
+
+            using var streamReference =
+                new DotNetStreamReference(stream);
+
+            string fileName =
+                $"HospitalReport_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
+
+            await JS.InvokeVoidAsync(
+                "downloadReportFile",
+                fileName,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                streamReference
+            );
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "ReportExport.Excel");
+            _exportError =
+                "عذرًا، لم نتمكن من تصدير التقرير حاليًا. يُرجى التواصل مع فريق تقنية المعلومات للمساعدة.";
+        }
+        finally
+        {
+            _isExporting = false;
+        }
+    }
+
+    private static string FormatCell(object? value)
+    {
+        return value switch
+        {
+            null => "-",
+
+            DateTime date when date.TimeOfDay == TimeSpan.Zero
+                => date.ToString("dd/MM/yyyy"),
+
+            DateTime date
+                => date.ToString("dd/MM/yyyy HH:mm"),
+
+            decimal number
+                => number.ToString("N2"),
+
+            double number
+                => number.ToString("N2"),
+
+            _ => value.ToString() ?? "-"
+        };
+    }
+
+    private async Task PrintReportAsync()
+    {
+        if (_isPrinting)
+            return;
+
+        _isPrinting = true;
+
+        try
+        {
+            var columns = Result.Columns
+                .Select(column => column.Title)
+                .ToArray();
+
+            var rows = Result.Rows
+                .Select(row => row.Values
+                    .Select(value => FormatCell(value))
+                    .ToArray())
+                .ToArray();
+
+            await JS.InvokeVoidAsync(
+                "printHospitalReport",
+                Result.Title,
+                columns,
+                rows,
+                Result.IsTruncated);
+        }
+        finally
+        {
+            _isPrinting = false;
+        }
+    }
+}

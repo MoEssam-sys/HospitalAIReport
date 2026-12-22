@@ -1,0 +1,312 @@
+@page "/relationship-settings"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Data.Entities.Knowledge
+@using HospitalAIReport.Services
+@using Microsoft.JSInterop
+@inject SchemaCatalogService CatalogService
+@inject ErrorTrackingService ErrorTrackingService
+@inject IJSRuntime JS
+
+<PageTitle>العلاقات بين الجداول</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="mt-6">
+    <MudText Typo="Typo.h4" GutterBottom="true">العلاقات بين الجداول</MudText>
+    <MudText Typo="Typo.body1" Class="mb-4">
+        عرّف شروط الربط التي يعرفها فريق تقنية المعلومات. العلاقة المحفوظة هنا تدخل في سياق AI
+        عندما يكون الجدولان معتمدين.
+    </MudText>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <MudAlert Severity="_severity" Class="mb-4">@_message</MudAlert>
+    }
+
+    <MudPaper Class="pa-4 mb-6">
+        <MudText Typo="Typo.h6" Class="mb-3">إضافة علاقة</MudText>
+
+        <MudGrid>
+            <MudItem xs="12" md="6">
+                <MudTextField @bind-Value="_name"
+                              Label="اسم العلاقة"
+                              Variant="Variant.Outlined"
+                              Required="true" />
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudSelect T="string" @bind-Value="_joinType"
+                           Label="نوع الربط"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@( "INNER" )">INNER JOIN</MudSelectItem>
+                    <MudSelectItem Value="@( "LEFT" )">LEFT JOIN</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudSelect T="int" Value="_fromTableId"
+                           ValueChanged="FromTableChanged"
+                           Label="الجدول الأول"
+                           Variant="Variant.Outlined">
+                    @foreach (var table in _tables)
+                    {
+                        <MudSelectItem Value="@table.TableId">
+                            @($"{table.SchemaName}.{table.TableName}")
+                        </MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudSelect T="int" Value="_toTableId"
+                           ValueChanged="ToTableChanged"
+                           Label="الجدول الثاني"
+                           Variant="Variant.Outlined">
+                    @foreach (var table in _tables)
+                    {
+                        <MudSelectItem Value="@table.TableId">
+                            @($"{table.SchemaName}.{table.TableName}")
+                        </MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_description"
+                              Label="وصف اختياري"
+                              Variant="Variant.Outlined" />
+            </MudItem>
+        </MudGrid>
+
+        <MudDivider Class="my-4" />
+        <MudText Typo="Typo.subtitle1" Class="mb-2">شروط الربط</MudText>
+
+        @foreach (var condition in _conditions)
+        {
+            <MudGrid Class="mb-2">
+                <MudItem xs="12" md="5">
+                    <MudSelect T="int" @bind-Value="condition.FromColumnId"
+                               Label="عمود الجدول الأول"
+                               Variant="Variant.Outlined">
+                        @foreach (var column in _fromColumns)
+                        {
+                            <MudSelectItem Value="@column.ColumnId">
+                                @column.ColumnName (@column.DataType)
+                            </MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" md="2" Class="d-flex align-center justify-center">
+                    =
+                </MudItem>
+                <MudItem xs="12" md="5">
+                    <MudSelect T="int" @bind-Value="condition.ToColumnId"
+                               Label="عمود الجدول الثاني"
+                               Variant="Variant.Outlined">
+                        @foreach (var column in _toColumns)
+                        {
+                            <MudSelectItem Value="@column.ColumnId">
+                                @column.ColumnName (@column.DataType)
+                            </MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+            </MudGrid>
+        }
+
+        <MudStack Row="true" Spacing="2" Class="mt-3">
+            <MudButton Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="AddCondition">
+                شرط مركب إضافي
+            </MudButton>
+            @if (_conditions.Count > 1)
+            {
+                <MudButton Variant="Variant.Text"
+                           Color="Color.Error"
+                           OnClick="RemoveCondition">
+                    حذف آخر شرط
+                </MudButton>
+            }
+            <MudButton Color="Color.Primary"
+                       Variant="Variant.Filled"
+                       OnClick="SaveAsync"
+                       Disabled="_busy">
+                حفظ واعتماد العلاقة
+            </MudButton>
+        </MudStack>
+    </MudPaper>
+
+    <MudText Typo="Typo.h6" Class="mb-2">العلاقات المسجلة</MudText>
+    <MudTable Items="_relationships" Dense="true" Hover="true">
+        <HeaderContent>
+            <MudTh>العلاقة</MudTh>
+            <MudTh>شروط الربط</MudTh>
+            <MudTh>نوع الربط</MudTh>
+            <MudTh>الحالة</MudTh>
+            <MudTh>إجراء</MudTh>
+        </HeaderContent>
+        <RowTemplate Context="relationship">
+            <MudTd DataLabel="العلاقة">
+                @relationship.RelationshipName
+                <br />
+                <small>@relationship.FromTable.TableName → @relationship.ToTable.TableName</small>
+            </MudTd>
+            <MudTd DataLabel="شروط الربط">
+                @foreach (var condition in relationship.Columns.OrderBy(column => column.OrdinalPosition))
+                {
+                    <div>@condition.FromColumn.ColumnName = @condition.ToColumn.ColumnName</div>
+                }
+            </MudTd>
+            <MudTd DataLabel="نوع الربط">@relationship.DefaultJoinType</MudTd>
+            <MudTd DataLabel="الحالة">@relationship.ApprovalStatus</MudTd>
+            <MudTd DataLabel="إجراء">
+                <MudButton Color="Color.Error"
+                           Variant="Variant.Outlined"
+                           Size="Size.Small"
+                           Disabled="_busy"
+                           OnClick="() => DeleteAsync(relationship)">
+                    حذف
+                </MudButton>
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudText Class="pa-4">لا توجد علاقات مسجلة بعد.</MudText>
+        </NoRecordsContent>
+    </MudTable>
+</MudContainer>
+
+@code {
+    private List<DatabaseTable> _tables = [];
+    private List<DatabaseRelationship> _relationships = [];
+    private List<JoinCondition> _conditions = [new()];
+    private string _name = string.Empty;
+    private string _joinType = "INNER";
+    private string _description = string.Empty;
+    private int _fromTableId;
+    private int _toTableId;
+    private string _message = string.Empty;
+    private Severity _severity = Severity.Info;
+    private bool _busy;
+
+    private List<DatabaseColumn> _fromColumns =>
+        _tables.SingleOrDefault(table => table.TableId == _fromTableId)?.Columns ?? [];
+
+    private List<DatabaseColumn> _toColumns =>
+        _tables.SingleOrDefault(table => table.TableId == _toTableId)?.Columns ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _tables = await CatalogService.GetTablesAsync();
+            await LoadRelationshipsAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "RelationshipSettings.Load");
+            _message = "تعذر تحميل إعدادات العلاقات. تأكد من إعداد قاعدة بيانات المنتج.";
+            _severity = Severity.Error;
+        }
+    }
+
+    private Task FromTableChanged(int tableId)
+    {
+        _fromTableId = tableId;
+        foreach (var condition in _conditions)
+        {
+            condition.FromColumnId = 0;
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task ToTableChanged(int tableId)
+    {
+        _toTableId = tableId;
+        foreach (var condition in _conditions)
+        {
+            condition.ToColumnId = 0;
+        }
+        return Task.CompletedTask;
+    }
+
+    private void AddCondition() => _conditions.Add(new());
+
+    private void RemoveCondition()
+    {
+        if (_conditions.Count > 1)
+        {
+            _conditions.RemoveAt(_conditions.Count - 1);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _message = string.Empty;
+        try
+        {
+            await CatalogService.CreateRelationshipAsync(
+                _name,
+                _fromTableId,
+                _toTableId,
+                _joinType,
+                _description,
+                _conditions.Select(condition =>
+                    (condition.FromColumnId, condition.ToColumnId)).ToArray());
+
+            _name = string.Empty;
+            _description = string.Empty;
+            _conditions = [new()];
+            _message = "تم حفظ العلاقة واعتمادها.";
+            _severity = Severity.Success;
+            await LoadRelationshipsAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "RelationshipSettings.Save");
+            _message = "تعذر حفظ العلاقة. راجع اختيار الجداول والأعمدة وأنواع بياناتها.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadRelationshipsAsync()
+    {
+        _relationships = await CatalogService.GetRelationshipsAsync();
+    }
+
+    private async Task DeleteAsync(DatabaseRelationship relationship)
+    {
+        var confirmed = await JS.InvokeAsync<bool>(
+            "confirm",
+            $"هل تريد حذف العلاقة «{relationship.RelationshipName}»؟");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await CatalogService.DeleteRelationshipAsync(relationship.RelationshipId);
+            await LoadRelationshipsAsync();
+            _message = "تم حذف العلاقة.";
+            _severity = Severity.Success;
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "RelationshipSettings.Delete");
+            _message = "تعذر حذف العلاقة. حاول مرة أخرى.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private sealed class JoinCondition
+    {
+        public int FromColumnId { get; set; }
+        public int ToColumnId { get; set; }
+    }
+}

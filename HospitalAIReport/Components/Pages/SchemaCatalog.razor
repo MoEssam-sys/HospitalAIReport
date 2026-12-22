@@ -1,0 +1,158 @@
+@page "/schema-catalog"
+@rendermode InteractiveServer
+
+@using HospitalAIReport.Data.Entities.Knowledge
+@using HospitalAIReport.Services
+@inject SchemaCatalogService CatalogService
+@inject ErrorTrackingService ErrorTrackingService
+
+<PageTitle>مخطط قاعدة البيانات</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="mt-6">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+        <MudText Typo="Typo.h4">مخطط قاعدة البيانات</MudText>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   StartIcon="@Icons.Material.Filled.Sync"
+                   OnClick="ImportSchemaAsync"
+                   Disabled="_busy">
+            استيراد / تحديث المخطط
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body1" Class="my-4">
+        الاستيراد يقرأ أسماء الجداول والأعمدة وأنواعها فقط، ولا يقرأ سجلات المرضى.
+        الجداول الجديدة تبدأ غير معتمدة لاستخدام AI.
+    </MudText>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <MudAlert Severity="_severity" Class="mb-4">@_message</MudAlert>
+    }
+
+    @if (_busy)
+    {
+        <MudProgressLinear Indeterminate="true" Class="mb-4" />
+    }
+
+    <MudTable Items="_tables" Dense="true" Hover="true" Breakpoint="Breakpoint.Md">
+        <HeaderContent>
+            <MudTh>الجدول</MudTh>
+            <MudTh>الأعمدة</MudTh>
+            <MudTh>المفاتيح</MudTh>
+            <MudTh>المعنى</MudTh>
+            <MudTh>مسموح للـAI</MudTh>
+            <MudTh>الحالة</MudTh>
+        </HeaderContent>
+        <RowTemplate Context="table">
+            <MudTd DataLabel="الجدول">@($"{table.SchemaName}.{table.TableName}")</MudTd>
+            <MudTd DataLabel="الأعمدة">@table.Columns.Count</MudTd>
+            <MudTd DataLabel="المفاتيح">
+                @if (table.Keys.Count == 0)
+                {
+                    <span>لا يوجد مفتاح أساسي أو فريد</span>
+                }
+                else
+                {
+                    @foreach (var key in table.Keys.OrderBy(item => item.KeyType).ThenBy(item => item.KeyName))
+                    {
+                        <div>
+                            <strong>@GetKeyTypeLabel(key.KeyType)</strong>
+                            @key.KeyName
+                            (@string.Join(", ", key.Columns.OrderBy(item => item.OrdinalPosition).Select(item => item.Column.ColumnName)))
+                        </div>
+                    }
+                }
+            </MudTd>
+            <MudTd DataLabel="المعنى">@(table.DisplayNameAr ?? "غير معرّف")</MudTd>
+            <MudTd DataLabel="مسموح للـAI">
+                <MudCheckBox T="bool"
+                             Value="@table.IsAllowedForAI"
+                             ValueChanged="@(value => SetAllowedAsync(table, value))"
+                             Disabled="_busy" />
+            </MudTd>
+            <MudTd DataLabel="الحالة">@table.ApprovalStatus</MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudText Class="pa-4">لم يتم استيراد مخطط بعد.</MudText>
+        </NoRecordsContent>
+    </MudTable>
+</MudContainer>
+
+@code {
+    private List<DatabaseTable> _tables = [];
+    private string _message = string.Empty;
+    private Severity _severity = Severity.Info;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await LoadTablesAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "SchemaCatalog.Load");
+            _message = "تعذر تحميل مخطط قاعدة البيانات.";
+            _severity = Severity.Error;
+        }
+    }
+
+    private async Task ImportSchemaAsync()
+    {
+        _busy = true;
+        _message = string.Empty;
+        try
+        {
+            var result = await CatalogService.ImportAsync();
+            _message = $"تم استيراد {result.Tables} جدولًا و{result.Columns} عمودًا و{result.Keys} مفتاحًا.";
+            _severity = Severity.Success;
+            await LoadTablesAsync();
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "SchemaCatalog.Import");
+            _message = "تعذر قراءة المخطط. راجع اتصال HospitalDB وصلاحية قراءة تعريفات قاعدة البيانات.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadTablesAsync()
+    {
+        _tables = await CatalogService.GetTablesAsync();
+    }
+
+    private async Task SetAllowedAsync(DatabaseTable table, bool allowed)
+    {
+        _busy = true;
+        try
+        {
+            await CatalogService.SetTableApprovalAsync(table.TableId, allowed);
+            table.IsAllowedForAI = allowed;
+            table.ApprovalStatus = allowed ? "Approved" : "Pending";
+        }
+        catch (Exception ex)
+        {
+            await ErrorTrackingService.RecordAsync(ex, "SchemaCatalog.SetApproval");
+            _message = "تعذر حفظ اعتماد الجدول.";
+            _severity = Severity.Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string GetKeyTypeLabel(string keyType) => keyType switch
+    {
+        "Primary" => "أساسي:",
+        "UniqueConstraint" => "فريد:",
+        "UniqueIndex" => "فهرس فريد:",
+        _ => "مفتاح:"
+    };
+}
