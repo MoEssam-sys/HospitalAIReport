@@ -19,6 +19,8 @@ public sealed class HospitalAIReportDbContext(
 
     public DbSet<ErrorEvent> ErrorEvents => Set<ErrorEvent>();
 
+    public DbSet<ReportExecutionLog> ReportExecutionLogs => Set<ReportExecutionLog>();
+
     public DbSet<Domain> Domains => Set<Domain>();
 
     public DbSet<DatabaseTable> DatabaseTables => Set<DatabaseTable>();

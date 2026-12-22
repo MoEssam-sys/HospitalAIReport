@@ -281,6 +281,133 @@ namespace HospitalAIReport.Data.Migrations
                     b.ToTable("ErrorEvents", "Core");
                 });
 
+            modelBuilder.Entity("HospitalAIReport.Data.Entities.Core.ReportExecutionLog", b =>
+                {
+                    b.Property<long>("ReportExecutionLogId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ReportExecutionLogId"));
+
+                    b.Property<int>("AIAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("AIDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("AIModel")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("AIResponseStatus")
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int?>("DataSourceId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("ErrorEventId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ExecutedSql")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ExecutionStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("FailureStage")
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<string>("GeneratedSql")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsTruncated")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ParameterMetadata")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReportTitle")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RowCount")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<long?>("SqlDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("UserQuestion")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("ValidationStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(30)");
+
+                    b.HasKey("ReportExecutionLogId");
+
+                    b.HasIndex("DataSourceId");
+
+                    b.HasIndex("ErrorEventId");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("RequestedAt");
+
+                    b.HasIndex("ExecutionStatus", "RequestedAt");
+
+                    b.ToTable("ReportExecutionLogs", "Core");
+                });
+
             modelBuilder.Entity("HospitalAIReport.Data.Entities.Core.SystemSetting", b =>
                 {
                     b.Property<int>("SettingId")
@@ -908,6 +1035,23 @@ namespace HospitalAIReport.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Definition");
+                });
+
+            modelBuilder.Entity("HospitalAIReport.Data.Entities.Core.ReportExecutionLog", b =>
+                {
+                    b.HasOne("HospitalAIReport.Data.Entities.Core.DataSource", "DataSource")
+                        .WithMany()
+                        .HasForeignKey("DataSourceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HospitalAIReport.Data.Entities.Core.ErrorEvent", "ErrorEvent")
+                        .WithMany()
+                        .HasForeignKey("ErrorEventId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("DataSource");
+
+                    b.Navigation("ErrorEvent");
                 });
 
             modelBuilder.Entity("HospitalAIReport.Data.Entities.Knowledge.DatabaseColumn", b =>
